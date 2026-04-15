@@ -1,0 +1,9 @@
+../Core/Src/gsm.c:16:6:gsm_init	1
+../Core/Src/gsm.c:23:6:gsm_send_command	1
+../Core/Src/gsm.c:31:6:process_gsm_data	1
+../Core/Src/gsm.c:41:6:gsm_wait_response	4
+../Core/Src/gsm.c:55:6:gsm_uart_idle_callback	1
+../Core/Src/gsm.c:62:6:gsm_unlock_sim	3
+../Core/Src/gsm.c:83:6:gsm_call_number	1
+../Core/Src/gsm.c:95:9:gsm_get_signal_quality	5
+../Core/Src/gsm.c:118:9:gsm_scan_operators	2
