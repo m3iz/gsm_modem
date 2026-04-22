@@ -30,7 +30,13 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
+typedef enum {
+    LED_OFF = 0,
+    LED_AUX_NET,
+    LED_DIAL_START,
+    LED_DIAL_ACTIVE,
+    LED_DIAL_FAIL
+} led_mode_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -46,6 +52,13 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+volatile led_mode_t aux_mode = LED_OFF;
+volatile led_mode_t dial_mode = LED_OFF;
+
+uint32_t aux_timer = 0;
+uint32_t dial_timer = 0;
+uint8_t dial_step = 0;
+
 volatile uint8_t rx_byte = 0;
 uint8_t rssi = 0;   // уровень сигнала
 uint8_t ber = 0;    // битовая ошибка
@@ -71,7 +84,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
 			(void) dummy;
 		}
 		// Индикация на светодиоде при ошибке
-		HAL_GPIO_TogglePin(LED2_GPIO_Port, LED2_Pin);
+		//HAL_GPIO_TogglePin(LED2_GPIO_Port, LED2_Pin);
 	}
 }
 
@@ -83,6 +96,31 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
 		gsm_response_ready = true;
 		HAL_UART_Transmit(&huart1, gsm_rx_buffer, gsm_received_length, HAL_MAX_DELAY);
 
+		if (strstr(gsm_rx_buffer, "CREG: 0,1") || strstr(gsm_rx_buffer, "CREG: 0,5")) {
+		        aux_mode = LED_AUX_NET;
+		        aux_timer = HAL_GetTick();
+		    }
+		if (strstr(gsm_rx_buffer, "CREG: 0,0")) {
+				        aux_mode = LED_OFF;
+				        aux_timer = HAL_GetTick();
+	    }
+
+		    // === СОЕДИНЕНИЕ ===
+		    if (strstr(gsm_rx_buffer, "CONNECT")) {
+		        dial_mode = LED_DIAL_ACTIVE;
+		        dial_timer = HAL_GetTick();
+		    }
+
+		    // === ОТКЛОНЕНИЕ ===
+		    if (strstr(gsm_rx_buffer, "NO CARRIER") ||
+		    	strstr(gsm_rx_buffer, "CME ERROR") ||
+		        strstr(gsm_rx_buffer, "BUSY") ||
+		        strstr(gsm_rx_buffer, "NO ANSWER")) {
+
+		        dial_mode = LED_DIAL_FAIL;
+		        dial_timer = HAL_GetTick();
+		    }
+
 		HAL_UARTEx_ReceiveToIdle_DMA(&huart2, rxBuf, sizeof(rxBuf));
 		__HAL_DMA_DISABLE_IT(huart->hdmarx, DMA_IT_HT);
 	}
@@ -93,9 +131,71 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
 		usr_response_ready = true;
 		HAL_UART_Transmit(&huart2, usr_rx_buffer, usr_received_length, HAL_MAX_DELAY);
 
+		// === НАЧАЛО ЗВОНКА ===
+		    if (strstr(usr_rx_buffer, "ATD")) {
+		        dial_mode = LED_DIAL_START;
+		        dial_timer = HAL_GetTick();
+		        dial_step = 0;
+		    }
+
 		HAL_UARTEx_ReceiveToIdle_DMA(&huart1, usrrxBuf, sizeof(usrrxBuf));
 		__HAL_DMA_DISABLE_IT(huart->hdmarx, DMA_IT_HT);
 	}
+}
+
+void led_update(void)
+{
+    uint32_t now = HAL_GetTick();
+
+    // === AUX === (1 вспышка в секунду)
+    if (aux_mode == LED_AUX_NET) {
+        if (now - aux_timer >= 2000) {
+            aux_timer = now;
+            HAL_GPIO_WritePin(LED13_GPIO_Port, LED13_Pin, GPIO_PIN_RESET);
+        }
+        if (now - aux_timer >= 50) {
+            HAL_GPIO_WritePin(LED13_GPIO_Port, LED13_Pin, GPIO_PIN_SET);
+        }
+    }
+
+    // === DIAL ===
+    switch (dial_mode)
+    {
+        // 3 короткие вспышки
+        case LED_DIAL_START:
+            if (now - dial_timer >= 200) {
+                dial_timer = now;
+                HAL_GPIO_TogglePin(LED11_GPIO_Port, LED11_Pin);
+                dial_step++;
+
+                if (dial_step >= 6) {
+                    dial_mode = LED_OFF;
+                    dial_step = 0;
+                    HAL_GPIO_WritePin(LED11_GPIO_Port, LED11_Pin, GPIO_PIN_SET);
+                }
+            }
+            break;
+
+        // 3 сек / 3 сек
+        case LED_DIAL_ACTIVE:
+            if (now - dial_timer >= 3000) {
+                dial_timer = now;
+                HAL_GPIO_TogglePin(LED11_GPIO_Port, LED11_Pin);
+            }
+            break;
+
+        // 0.5 сек включение
+        case LED_DIAL_FAIL:
+            HAL_GPIO_WritePin(LED13_GPIO_Port, LED12_Pin, GPIO_PIN_RESET);
+            if (now - dial_timer >= 500) {
+                HAL_GPIO_WritePin(LED13_GPIO_Port, LED12_Pin, GPIO_PIN_SET);
+                dial_mode = LED_OFF;
+            }
+            break;
+
+        default:
+            break;
+    }
 }
 /* USER CODE END 0 */
 
@@ -130,11 +230,10 @@ int main(void) {
 	/* USER CODE BEGIN 2 */
 	HAL_GPIO_WritePin(EN_GPIO_Port, EN_Pin, GPIO_PIN_SET); // Включение DC-DC
 
-	HAL_GPIO_TogglePin(LED11_GPIO_Port, LED11_Pin);
-	HAL_GPIO_TogglePin(LED12_GPIO_Port, LED12_Pin);
-	HAL_GPIO_TogglePin(LED13_GPIO_Port, LED13_Pin);
+	HAL_GPIO_TogglePin(LED11_GPIO_Port, LED11_Pin); //Dialing
+	HAL_GPIO_TogglePin(LED12_GPIO_Port, LED12_Pin); //Rejected
+	HAL_GPIO_TogglePin(LED13_GPIO_Port, LED13_Pin); //AUX
 
-	// Падающий уровень на PWRKEY
 	HAL_GPIO_WritePin(EN_GPIO_Port, EN_Pin, GPIO_PIN_SET); // Включение DC-DC
 
 
@@ -146,7 +245,10 @@ int main(void) {
 	gsm_init();      // Инициализация GSM (DMA + IDLE)
 	HAL_Delay(1000);
 
-	while(1){}
+	while (1)
+	{
+	    led_update();
+	}
 	// === 1. Ожидание *ATREADY:1 ===
 	uint32_t start_tick = HAL_GetTick();
 	bool ok_received = false;
